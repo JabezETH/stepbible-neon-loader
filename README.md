@@ -30,6 +30,12 @@ python3 load_rest.py STEPBible-Data
 Each table is truncated before it is loaded, so a step can be re-run on its own,
 e.g. `python3 load.py <dir> nave` or `python3 load_rest.py STEPBible-Data arabic`.
 
+## Querying with Claude
+
+`.claude/skills/stepbible-db/SKILL.md` describes the tables, joins, conventions and example queries.
+It loads automatically in Claude Code sessions that include this repo; you can also upload it as a skill in claude.ai
+(Settings → Capabilities → Skills) so any chat with the Neon connector can use it.
+
 ## Licences
 
 Each table's source and licence are recorded in the `data_sources` table. Most STEPBible data is CC BY 4.0

@@ -1,0 +1,126 @@
+---
+name: stepbible-db
+description: Query the STEP Bible Postgres database on Neon (project long-heart-15579518, database stepbible). Use whenever a question needs Bible text in Hebrew, Greek, Arabic or English glosses, word studies, Strong's numbers, lexicon definitions, grammar/morphology codes, biblical people, places, genealogies, timelines, Nave's topics, cross-tradition verse numbering, or translation tips — or when the user mentions STEP Bible, STEPBible data, or "the Bible database".
+---
+
+# STEP Bible database (Neon Postgres)
+
+Open data from STEPBible.org (Tyndale House), loaded by the scripts in this repo.
+
+## Connecting
+
+- **Neon connector (preferred):** call `run_sql` / `run_sql_transaction` with
+  `project_id: "long-heart-15579518"` and **`database_name: "stepbible"`**.
+  Without `database_name` you hit the empty default `neondb`.
+- **From a shell:** `neon.py` in this repo posts SQL to Neon's HTTPS endpoint; it needs `NEON_DATABASE_URL`.
+  Never print, commit or paste the connection string — it contains the password.
+- Free plan: the compute sleeps when idle, so the first query can take a few seconds.
+- All data is read-only reference data. Don't write to it unless the user asks; reloads go through the loader scripts.
+
+## Conventions — read before writing SQL
+
+- **Books** use STEP 3-letter codes everywhere: `Gen Exo Lev Num Deu Jos Jdg Rut 1Sa 2Sa 1Ki 2Ki 1Ch 2Ch Ezr Neh Est Job Psa Pro Ecc Sng Isa Jer Lam Ezk Dan Hos Jol Amo Oba Jon Mic Nam Hab Zep Hag Zec Mal Mat Mrk Luk Jhn Act Rom 1Co 2Co Gal Eph Php Col 1Th 2Th 1Ti 2Ti Tit Phm Heb Jas 1Pe 2Pe 1Jn 2Jn 3Jn Jud Rev`.
+  Note `Jhn` (not John), `Mrk`, `Ezk`, `Jol`, `Nam`, `Sng`, `Php`, `Jud` (=Jude). `bible_books` has `book_order` 1–66 and `testament`.
+- **Verse tables join on `(book, chapter, verse)`** (integers), English/KJV versification:
+  `bible_verses`, `bible_words`, `arabic_verses`, `arabic_words`, `esv_tags`. Order with `bible_books.book_order` (also on `bible_verses`).
+- **Free-text reference columns** in other tables keep their source format — match with `LIKE`/regex, not joins:
+  `nave_topics.refs` `Exo.6:16-20; Jos.21:4,10` · `places.verses` `Josh 13:3, 1 Sam 5:10` · `translation_tips.reference` and
+  `alternative_translations.reference` `Gen 1:1` · `augmented_strongs.refs` `Luke.1.5` · `timeline_events.refs` `Gen.1-11` ·
+  `proper_names.all_refs` `Gen.11.26; ...` · `versification_mappings` `Gen.31:55`.
+- **Strong's numbers** are "disambiguated": `H0430G`, `G2424G` (4 digits, zero-padded, optional letter suffix).
+  `lexicon.strong_detail` is the exact form; `lexicon.strong` is the plain number (`H0430`). One plain number can have several detailed entries.
+- **`bible_words.in_main_text`** — true for the standard reading (OT: Leningrad Codex + Qere; NT: NA27/28).
+  Other rows are variants (e.g. KJV/TR-only words, `word_type` K/O). Filter on it unless the user asks about variants.
+  `bible_verses` is built from main-text words only, so TR-only verses (Mat.17.21, Mat.18.11, Mat.23.14, …) have `word_count = 0` and null text.
+- **Psalm titles are verse 0** in `bible_verses`/`bible_words` (e.g. Psa.23.0 "a psalm of David"); Arabic and ESV tables have no verse 0,
+  so use a `left join` from `bible_verses` and filter `verse > 0` when counting verses.
+- **Hebrew `original`** in `bible_words` separates morphemes with `/` (`בְּ/רֵאשִׁ֖ית`); `bible_verses.original_text` has them joined.
+  `translation` is a literal gloss (`in/ beginning`), not a readable translation. **There is no readable English Bible text** in the database.
+- Lexicon `definition` / `stepbible_lexicons.definition` contain HTML (`<b>`, `<br>`, `<ref=...>`). Strip tags for display.
+- `fields` / `details` / `parsing_fields` / `options` are `jsonb` holding every original source field; use `->>'Key'`.
+
+## Tables
+
+Bible text (STEPBible-Data, CC BY):
+- `bible_books` (66): book, book_order, testament
+- `bible_verses` (31,215): book, chapter, verse, testament, book_order, original_text, english_gloss, word_count, search (tsvector on english_gloss)
+- `bible_words` (447,628): testament, book, chapter, verse, alt_ref (Hebrew/Greek numbering if different), word_num, word_type, in_main_text,
+  original, translit, translation, strongs (raw, OT `H9003/{H7225G}`), **main_strong** (key lexeme → `lexicon.strong_detail`), grammar,
+  meaning_variants, spelling_variants, strong_instance, alt_strongs, conjoin, expanded_strongs (OT), dictionary_gloss, editions, spanish, sub_meaning (NT)
+- `arabic_verses` (31,102): book, chapter, verse, text (Smith & Van Dyck), osis (markup with `<w lemma="strong:H7225">`)
+- `arabic_words` (382,872): book, chapter, verse, word_num, arabic, strongs, source_word (Heb/Grk), lexicon_form, gloss, translit, grammar, source_word_num
+- `esv_tags` (31,219): book, chapter, verse, tags jsonb `[{"words":"04+05","strongs":"<08414>"}]` — ESV word positions → Strong's (5-digit, no H/G; OT=Hebrew, NT=Greek). **CC BY-NC.** No ESV text.
+
+Lexicons and grammar:
+- `lexicon` (22,722): strong_detail PK, strong, language (greek|hebrew), lemma, translit, gloss, word_type, frequency, short_def, brief_def,
+  definition (Mounce for Greek, BDB for Hebrew), lexical_group, related_numbers, fields jsonb (every source field: LSJ, Abbott-Smith, es_/zh_ glosses, …), search tsvector
+- `stepbible_lexicons` (33,751): source (TBESG brief Greek | TBESH brief Hebrew | TFLSJ full LSJ), estrong, dstrong, ustrong, lemma, translit, morph, gloss, definition
+- `lexicon_specific_forms` (104,342): strong, form — inflected forms → Strong's
+- `augmented_strongs` (4,607): augmented_strong, refs, lxx_refs
+- `morphology_codes` (2,565): language, code (`V-PAI-3S`, `HVqp3ms`), parsing, parsing_fields jsonb, english, meaning, example — decode `bible_words.grammar`
+  (OT grammar like `HR/Ncfsa` strings several codes with `/`; the first letter is H/A for Hebrew/Aramaic)
+- `morphology_brief_codes` (178): language, code (`G:N-M`), example, meaning — decode `stepbible_lexicons.morph`
+- `morphology_robinson` (1,645): code, function, tense, voice, mood, person, grammatical_case, number, gender, extra, fields
+
+People, places, topics:
+- `proper_names` (4,248): unique_name PK (`David@Rut.4.17-Rev` = name @ first ref - last book), ustrong, category (PERSON(s) | PLACE | PLACE+PERSON | OTHER | EXCLUDED OTHER),
+  description, details jsonb (people: parents, siblings, partners, offspring, tribe_or_nation; places: openbible_name, founder_or_origin, people_living_there, google_map_url, geographical_area),
+  summary (HTML), type, all_names, all_dstrongs, all_refs, ref_count, briefest, brief, short, article, ambiguity
+- `proper_name_forms` (5,614): unique_name → proper_names, significance (Named, Spelled, Aramaic, Greek, …), form_name, dstrong, translated, first_refs
+- `places` (913): name, root, lat, lon (lat_raw/lon_raw with `<`/`>` = approximate), verses, comment — OpenBible.info
+- `genealogy` (40): unique_key, person, father_key, mother_key, reference (small sample)
+- `nave_topics` (22,271): entry_root, header, refs, see_alternate, search tsvector — Nave's Topical Bible
+- `dictionary_entries` (4): Easton sample only
+- `timeline_events` (971): id, name, from_date, to_date (negative = BC, text), timeline (parent id), event_type, description, refs, enabled_in_step; `timeline_hotspots` (3)
+- `alternative_translations` (495): reference, full_text, matching_text, options jsonb
+- `translation_tips` (37,082): reference, url
+
+Other:
+- `versification_mappings` (22,874): source_type (tradition, e.g. Hebrew, Latin, Greek2), source_ref, standard_ref, action, notes — map verse numbers between traditions
+- `bible_versions_info`, `version_documents` (ESV preface HTML, © Crossway)
+- `data_sources`: what each table is, its source file and **licence** — check before republishing anything.
+
+## Recipes
+
+```sql
+-- A passage: original, gloss, Arabic
+select v.chapter, v.verse, v.original_text, v.english_gloss, a.text arabic
+from bible_verses v left join arabic_verses a using (book, chapter, verse)
+where v.book = 'Psa' and v.chapter = 23 order by v.verse;
+
+-- Word by word with lexicon
+select w.word_num, w.original, w.translit, w.translation, w.grammar, l.gloss, l.short_def
+from bible_words w left join lexicon l on l.strong_detail = w.main_strong
+where (w.book, w.chapter, w.verse) = ('Jhn', 3, 16) and w.in_main_text order by w.word_num;
+
+-- Word study: every occurrence of a lexeme, counted per book
+select b.book, count(*) from bible_words w join bible_books b using (book)
+where w.main_strong = 'G0026' and w.in_main_text group by b.book, b.book_order order by b.book_order;
+
+-- Find a lexeme by English meaning
+select strong_detail, lemma, translit, gloss, frequency from lexicon
+where search @@ websearch_to_tsquery('english', 'shepherd') order by frequency desc nulls last limit 10;
+
+-- Decode a grammar code
+select code, english, meaning, example from morphology_codes where code in ('V-AAI-3S', 'HVqp3ms');
+
+-- A person: family and references
+select unique_name, briefest, short, details->>'parents' parents, details->>'offspring' offspring, ref_count
+from proper_names where unique_name ilike 'ruth@%';
+
+-- Topic lookup
+select entry_root, header, refs from nave_topics where search @@ websearch_to_tsquery('english', 'forgiveness') limit 20;
+
+-- Verses whose gloss mentions a word
+select book, chapter, verse, english_gloss from bible_verses
+where search @@ websearch_to_tsquery('english', 'covenant') order by book_order, chapter, verse limit 50;
+
+-- Same verse in other numbering traditions
+select source_type, source_ref, standard_ref, action from versification_mappings where standard_ref = 'Gen.31:55';
+```
+
+## Answering
+
+- Quote the Hebrew/Greek with transliteration and gloss; say that glosses are literal word-by-word renderings, not a translation.
+- Cite references in normal form (John 3:16) even though the data uses `Jhn`.
+- When reusing data outside the conversation, attribute STEPBible.org / Tyndale House (CC BY 4.0) and respect the per-table licences in `data_sources`.
