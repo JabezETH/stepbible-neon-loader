@@ -1,11 +1,11 @@
 ---
 name: stepbible-db
-description: Query the STEP Bible Postgres database on Neon (project long-heart-15579518, database stepbible). Use whenever a question needs Bible text in Hebrew, Greek, Arabic or English glosses, word studies, Strong's numbers, lexicon definitions, grammar/morphology codes, biblical people, places and their map coordinates, Easton's Bible Dictionary, genealogies, timelines, events, Nave's topics, cross-tradition verse numbering, or translation tips — or when the user mentions STEP Bible, STEPBible data, or "the Bible database".
+description: Query the STEP Bible Postgres database on Neon (project long-heart-15579518, database stepbible). Use whenever a question needs Bible text (English WEB/KJV/JPS/Brenton, Hebrew, Greek, Arabic, Aramaic Targum, Samaritan Pentateuch), word studies, Strong's numbers, lexicon definitions, grammar/morphology codes, biblical people, places and their map coordinates, Easton's Bible Dictionary, genealogies and family relationships, chronology (reigns of kings, judges, prophets, dated events, Ussher's Annals), name meanings, Nave's topics, cross-tradition verse numbering, or translation tips — or when the user mentions STEP Bible, STEPBible data, or "the Bible database".
 ---
 
 # STEP Bible database (Neon Postgres)
 
-Open data from STEPBible.org (Tyndale House), loaded by the scripts in this repo.
+Open data from STEPBible.org (Tyndale House), OpenBible.info, Theographic and BibleData, loaded by the scripts in this repo.
 
 ## Connecting
 
@@ -22,11 +22,12 @@ Open data from STEPBible.org (Tyndale House), loaded by the scripts in this repo
 - **Books** use STEP 3-letter codes everywhere: `Gen Exo Lev Num Deu Jos Jdg Rut 1Sa 2Sa 1Ki 2Ki 1Ch 2Ch Ezr Neh Est Job Psa Pro Ecc Sng Isa Jer Lam Ezk Dan Hos Jol Amo Oba Jon Mic Nam Hab Zep Hag Zec Mal Mat Mrk Luk Jhn Act Rom 1Co 2Co Gal Eph Php Col 1Th 2Th 1Ti 2Ti Tit Phm Heb Jas 1Pe 2Pe 1Jn 2Jn 3Jn Jud Rev`.
   Note `Jhn` (not John), `Mrk`, `Ezk`, `Jol`, `Nam`, `Sng`, `Php`, `Jud` (=Jude). `bible_books` has `book_order` 1–66 and `testament`.
 - **Verse tables join on `(book, chapter, verse)`** (integers), English/KJV versification:
-  `bible_verses`, `bible_words`, `arabic_verses`, `arabic_words`, `esv_tags`. Order with `bible_books.book_order` (also on `bible_verses`).
+  `bible_verses`, `bible_words`, `arabic_verses`, `arabic_words`, `esv_tags`, `ob_place_verses`.
+  BibleData tables (`bd_polyglot`, `bd_person_verses`, `bd_place_verses`, …) use **`(book, chapter_n, verse_n)`** instead. Order with `bible_books.book_order` (also on `bible_verses`).
 - **Free-text reference columns** in other tables keep their source format — match with `LIKE`/regex, not joins:
   `nave_topics.refs` `Exo.6:16-20; Jos.21:4,10` · `places.verses` `Josh 13:3, 1 Sam 5:10` · `translation_tips.reference` and
   `alternative_translations.reference` `Gen 1:1` · `augmented_strongs.refs` `Luke.1.5` · `timeline_events.refs` `Gen.1-11` ·
-  `proper_names.all_refs` `Gen.11.26; ...` · `versification_mappings` `Gen.31:55`.
+  `proper_names.all_refs` `Gen.11.26; ...` · `versification_mappings` `Gen.31:55` · BibleData `reference_id` / `*_reference_id` `1KI 16:29` (USX codes).
 - **Strong's numbers** are "disambiguated": `H0430G`, `G2424G` (4 digits, zero-padded, optional letter suffix).
   `lexicon.strong_detail` is the exact form; `lexicon.strong` is the plain number (`H0430`). One plain number can have several detailed entries.
 - **`bible_words.in_main_text`** — true for the standard reading (OT: Leningrad Codex + Qere; NT: NA27/28).
@@ -35,7 +36,8 @@ Open data from STEPBible.org (Tyndale House), loaded by the scripts in this repo
 - **Psalm titles are verse 0** in `bible_verses`/`bible_words` (e.g. Psa.23.0 "a psalm of David"); Arabic and ESV tables have no verse 0,
   so use a `left join` from `bible_verses` and filter `verse > 0` when counting verses.
 - **Hebrew `original`** in `bible_words` separates morphemes with `/` (`בְּ/רֵאשִׁ֖ית`); `bible_verses.original_text` has them joined.
-  `translation` is a literal gloss (`in/ beginning`), not a readable translation. **There is no readable English Bible text** in the database.
+  `translation` is a literal gloss (`in/ beginning`), not a readable translation. **For readable English use `bd_polyglot`**
+  (`world_english_bible_web`, `king_james_bible_kjv`, `jewish_publication_society_jps` for the OT, `brenton` for the Greek OT).
 - Lexicon `definition` / `stepbible_lexicons.definition` contain HTML (`<b>`, `<br>`, `<ref=...>`). Strip tags for display.
 - `fields` / `details` / `parsing_fields` / `options` are `jsonb` holding every original source field; use `->>'Key'`.
 
@@ -92,6 +94,26 @@ People, places, topics:
 - `alternative_translations` (495): reference, full_text, matching_text, options jsonb
 - `translation_tips` (37,082): reference, url
 
+Chronology, people and parallel texts (BibleData by Brady Stephenson, CC BY 4.0) — all columns are text, cast for arithmetic (`bce_year::int`):
+- `bd_polyglot` (31,102): book, chapter_n, verse_n, world_english_bible_web, king_james_bible_kjv, leningrad_codex, jewish_publication_society_jps,
+  codex_alexandrinus, brenton, samaritan_pentateuch(_english), onkelos_aramaic, onkelos_english. WEB text contains translator notes in `{…}`.
+  5 verses (Jhn.7.53, 2Co.13.14, Rom.16.25-27) are numbered differently from `bible_verses`.
+- `bd_epochs` (165): epoch_name, epoch_type (Reign 53, Life 52, Prophet 20, Judge 13, Period, Bondage, Exile, …), person_id, start_year_ah, end_year_ah,
+  period_length, *_calculation (how each date was derived), *_reference_id, epoch_notes
+- `bd_events` (572): event_name, event_type (Begin/End of reigns etc., Birth, Death, Jubilee, Battle, Covenant, …), person_id, event_year_ah,
+  person_age_at_event, event_year_calculation, event_location, **bce_year** (BibleData's own dating), **ussher_bce_year**, ussher_am_year, shulman_am_year, event_notes
+  — `*_ah` = years from Adam's creation (AH 1). Dates marked `*`/HYPOTHESIS in notes are reconstructions; chronologies differ (Ahab: 874 BC here and in
+  `timeline_events`, 918 BC per Ussher) — show which system you quote.
+- `bd_ussher_annals` (7,000): am_year, gc_year + gc_bc_ad (e.g. 588 BC), paragraph_nr, event, search tsvector — Ussher's *Annals of the World* (1650)
+- `bd_people` (3,009): person_id (e.g. `Ahab_1`), person_name, sex, tribe, unique_attribute; `bd_person_labels` (3,747): names/titles with Hebrew/Greek, meaning, Strong's
+- `bd_person_relationships` (5,450): person_id_1, relationship_type (father, son, wife, Creator, …), person_id_2, relationship_category (explicit|inferred), reference_id
+- `bd_person_verses` (44,267; also `_tanakh`, `_apostolic`): person_id, person_label, book, chapter_n, verse_n — every verse naming a person
+- `bd_places` (118), `bd_place_labels`, `bd_place_verses` (2,091)
+- `bd_hitchcock_names` (2,623): name, meaning — Hitchcock's Bible Names Dictionary
+- `bd_commandments` (613): the 613 commandments with references, Hebrew/Greek text and Maimonides/Sefer HaChinuch numbering
+- `bd_naves_topical`, `bd_hebrew_strongs`, `bd_references`, `bd_books` — supporting/duplicate data (prefer `nave_topics`, `lexicon`)
+- Older chronology: `timeline_events` (Tyndale; kings in timelines `T_JudahMonarchy`, `T_IsraelMonarchy`), `theo_events`.
+
 Other:
 - `versification_mappings` (22,874): source_type (tradition, e.g. Hebrew, Latin, Greek2), source_ref, standard_ref, action, notes — map verse numbers between traditions
 - `bible_versions_info`, `version_documents` (ESV preface HTML, © Crossway)
@@ -144,6 +166,28 @@ where p.name = 'Ai 1' order by pl.score desc;
 -- Easton's dictionary entry, Markdown links stripped
 select term_label, regexp_replace(dict_text, '\[([^]]*)\]\([^)]*\)', '\1', 'g') entry
 from easton_dictionary where lower(term_label) = 'bethlehem' order by item_num;
+
+-- Readable English beside the Greek/Hebrew
+select p.world_english_bible_web, p.king_james_bible_kjv, v.original_text from bd_polyglot p
+join bible_verses v on (v.book, v.chapter, v.verse) = (p.book, p.chapter_n, p.verse_n)
+where (p.book, p.chapter_n, p.verse_n) = ('Jhn', 11, 35);
+
+-- Kings of Judah with dates, two chronologies side by side
+select e.event_name, e.bce_year, e.ussher_bce_year, e.event_reference_id from bd_events e
+where e.event_type = 'Begin' and e.event_name ilike '%king over judah%' order by e.event_year_ah::int;
+
+-- Reigns as eras (start/end in years from creation)
+select epoch_name, start_year_ah, end_year_ah, period_length from bd_epochs where epoch_type = 'Reign' order by start_year_ah::int;
+
+-- Ussher's Annals on a topic
+select am_year, gc_year || ' ' || gc_bc_ad as date, event from bd_ussher_annals
+where search @@ websearch_to_tsquery('english', 'Nebuchadnezzar temple burned') order by row_id;
+
+-- Family of a person
+select r.relationship_type, r.person_id_2, r.reference_id from bd_person_relationships r where r.person_id_1 = 'David_1';
+
+-- Meaning of a name
+select name, meaning from bd_hitchcock_names where name in ('Elijah', 'Immanuel');
 
 -- Same verse in other numbering traditions
 select source_type, source_ref, standard_ref, action from versification_mappings where standard_ref = 'Gen.31:55';
