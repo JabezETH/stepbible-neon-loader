@@ -1,6 +1,6 @@
 ---
 name: stepbible-db
-description: Query the STEP Bible Postgres database on Neon (project long-heart-15579518, database stepbible). Use whenever a question needs Bible text in Hebrew, Greek, Arabic or English glosses, word studies, Strong's numbers, lexicon definitions, grammar/morphology codes, biblical people, places, genealogies, timelines, Nave's topics, cross-tradition verse numbering, or translation tips — or when the user mentions STEP Bible, STEPBible data, or "the Bible database".
+description: Query the STEP Bible Postgres database on Neon (project long-heart-15579518, database stepbible). Use whenever a question needs Bible text in Hebrew, Greek, Arabic or English glosses, word studies, Strong's numbers, lexicon definitions, grammar/morphology codes, biblical people, places and their map coordinates, Easton's Bible Dictionary, genealogies, timelines, events, Nave's topics, cross-tradition verse numbering, or translation tips — or when the user mentions STEP Bible, STEPBible data, or "the Bible database".
 ---
 
 # STEP Bible database (Neon Postgres)
@@ -67,10 +67,27 @@ People, places, topics:
   description, details jsonb (people: parents, siblings, partners, offspring, tribe_or_nation; places: openbible_name, founder_or_origin, people_living_there, google_map_url, geographical_area),
   summary (HTML), type, all_names, all_dstrongs, all_refs, ref_count, briefest, brief, short, article, ambiguity
 - `proper_name_forms` (5,614): unique_name → proper_names, significance (Named, Spelled, Aramaic, Greek, …), form_name, dstrong, translated, first_refs
-- `places` (913): name, root, lat, lon (lat_raw/lon_raw with `<`/`>` = approximate), verses, comment — OpenBible.info
+- `places` (913): name, root, lat, lon, verses, comment — the **old 2007** OpenBible list; prefer `ob_places`
+- **OpenBible Bible Geocoding (current, CC BY)** — prefer these for locations:
+  - `ob_places` (1,342 ancient places): id, name (**numbered when ambiguous: `Bethlehem 1`, `Ai 1`** — use `ilike 'name%'`), url_slug,
+    types, comment, verse_count, best_location_id, best_score (0–1000 confidence), lat, lon (of the best identification),
+    proper_name (→ `proper_names.unique_name`, 1,034 linked), step_unique_name (OpenBible's raw form), wikidata_id,
+    translation_names, identifications jsonb (every proposal with reasoning), raw jsonb
+  - `ob_place_verses` (8,742): place_id → ob_places, book, chapter, verse (STEP codes; joins to `bible_verses`), name_types, translations
+  - `ob_locations` (1,596 modern sites): id, name, type, class, land_or_water, lat, lon, precision_type, precision_description, coordinates_source
+  - `ob_place_locations` (4,314): place_id, location_id, score — **all candidate sites** for a place (uncertain places have several, e.g. Ai: Et Tell 522, Khirbet el Maqatir 75)
+  - `ob_geometry`, `ob_images` (credits/licences), `ob_sources` (441 scholarly sources) — metadata as `raw` jsonb. Polygon/river shapes are not loaded.
+  - Web pages: `https://www.openbible.info/geo/ancient/<url_slug>`
+- **Easton's Bible Dictionary** `easton_dictionary` (6,519): term_label, dict_text (Markdown links like `[Gen. 35:16](/gen#Gen.35.16)`), item_num,
+  person_lookup → `theo_people.person_lookup`, place_lookup → `theo_places.place_lookup`, search tsvector. One term can have several entries (Bethlehem has 3).
+- **Theographic** (CC BY-SA): `theo_places` (1,296: place_lookup, display_title, feature_type, latitude, longitude, open_bible_lat/long, eastons, dict_text, verses, …),
+  `theo_people` (3,068: person_lookup, name, gender, birth_year, death_year, mother, father, partners, children, siblings, dict_text, …),
+  `theo_events` (501: title, start_date, duration, participants, locations, verses, …), `theo_people_groups` (23). All columns are text;
+  link columns hold Theographic ids (comma-separated).
+  `theo_definitions` (4,863) is **AI-generated** (see model, status, confidence columns) — label it as such if you use it.
 - `genealogy` (40): unique_key, person, father_key, mother_key, reference (small sample)
 - `nave_topics` (22,271): entry_root, header, refs, see_alternate, search tsvector — Nave's Topical Bible
-- `dictionary_entries` (4): Easton sample only
+- `dictionary_entries` (4): Easton sample only — use `easton_dictionary`
 - `timeline_events` (971): id, name, from_date, to_date (negative = BC, text), timeline (parent id), event_type, description, refs, enabled_in_step; `timeline_hotspots` (3)
 - `alternative_translations` (495): reference, full_text, matching_text, options jsonb
 - `translation_tips` (37,082): reference, url
@@ -114,6 +131,19 @@ select entry_root, header, refs from nave_topics where search @@ websearch_to_ts
 -- Verses whose gloss mentions a word
 select book, chapter, verse, english_gloss from bible_verses
 where search @@ websearch_to_tsquery('english', 'covenant') order by book_order, chapter, verse limit 50;
+
+-- Places named in a verse, with coordinates
+select p.name, p.types, p.best_score, p.lat, p.lon from ob_place_verses pv join ob_places p on p.id = pv.place_id
+where (pv.book, pv.chapter, pv.verse) = ('Luk', 2, 4) order by p.name;
+
+-- Candidate sites for an uncertain place
+select p.name, l.name site, pl.score, l.lat, l.lon from ob_places p
+join ob_place_locations pl on pl.place_id = p.id join ob_locations l on l.id = pl.location_id
+where p.name = 'Ai 1' order by pl.score desc;
+
+-- Easton's dictionary entry, Markdown links stripped
+select term_label, regexp_replace(dict_text, '\[([^]]*)\]\([^)]*\)', '\1', 'g') entry
+from easton_dictionary where lower(term_label) = 'bethlehem' order by item_num;
 
 -- Same verse in other numbering traditions
 select source_type, source_ref, standard_ref, action from versification_mappings where standard_ref = 'Gen.31:55';
